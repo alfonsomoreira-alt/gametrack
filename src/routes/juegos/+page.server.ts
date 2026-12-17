@@ -1,11 +1,10 @@
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { dev } from '$app/environment';
+import { dev } from '$app/env';
 import {
   GAMETRACK_DEMO_PASSWORD,
   GAMETRACK_DEMO_SESSION_SECRET
 } from '$app/env/private';
 import { fail } from '@sveltejs/kit';
-import { db } from '$lib/server/db';
+import { db } from '#lib/server/db.js';
 import type { Actions, PageServerLoad } from './$types';
 
 type JuegoDB = {
@@ -29,20 +28,39 @@ const configurado = () =>
   GAMETRACK_DEMO_PASSWORD.length >= 12 &&
   GAMETRACK_DEMO_SESSION_SECRET.length >= 32;
 
-function mismoValor(a: string, b: string) {
-  const ha = createHash('sha256').update(a).digest();
-  const hb = createHash('sha256').update(b).digest();
-  return timingSafeEqual(ha, hb);
+// Web Crypto es compatible con Node y no requiere dependencias de tipos extra.
+const codificar = (valor: string) => new TextEncoder().encode(valor);
+
+async function mismoValor(a: string, b: string) {
+  const [hashA, hashB] = await Promise.all([
+    crypto.subtle.digest('SHA-256', codificar(a)),
+    crypto.subtle.digest('SHA-256', codificar(b))
+  ]);
+  const bytesA = new Uint8Array(hashA);
+  const bytesB = new Uint8Array(hashB);
+  let diferencia = 0;
+  for (let i = 0; i < bytesA.length; i++) diferencia |= bytesA[i] ^ bytesB[i];
+  return diferencia === 0;
 }
 
-function tokenSesion() {
-  return createHmac('sha256', GAMETRACK_DEMO_SESSION_SECRET)
-    .update('gametrack-sprint2-demo-v1')
-    .digest('hex');
+async function tokenSesion() {
+  const clave = await crypto.subtle.importKey(
+    'raw',
+    codificar(GAMETRACK_DEMO_SESSION_SECRET),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const firma = new Uint8Array(await crypto.subtle.sign(
+    'HMAC',
+    clave,
+    codificar('gametrack-sprint2-demo-v1')
+  ));
+  return Array.from(firma, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-function autorizado(cookies: { get: (nombre: string) => string | undefined }) {
-  return configurado() && mismoValor(cookies.get(COOKIE) ?? '', tokenSesion());
+async function autorizado(cookies: { get: (nombre: string) => string | undefined }) {
+  return configurado() && await mismoValor(cookies.get(COOKIE) ?? '', await tokenSesion());
 }
 
 function texto(datos: FormData, campo: string) {
@@ -77,7 +95,7 @@ function idValido(datos: FormData) {
 
 export const load: PageServerLoad = async ({ cookies }) => {
   const disponible = configurado();
-  const acceso = autorizado(cookies);
+  const acceso = await autorizado(cookies);
 
   if (!acceso) {
     return { disponible, acceso: false, juegos: [] as JuegoDB[] };
@@ -96,7 +114,7 @@ export const load: PageServerLoad = async ({ cookies }) => {
     return {
       disponible,
       acceso: true,
-      juegos: filas.map((juego) => ({ ...juego, id: Number(juego.id) }))
+      juegos: filas.map((juego: JuegoDB) => ({ ...juego, id: Number(juego.id) }))
     };
   } catch {
     return { disponible, acceso: true, juegos: [] as JuegoDB[], errorConexion: 'No se pudo consultar PostgreSQL. Revisa la conexión privada en .env.' };
@@ -110,11 +128,11 @@ export const actions = {
     }
 
     const datos = await request.formData();
-    if (!mismoValor(texto(datos, 'clave'), GAMETRACK_DEMO_PASSWORD)) {
+    if (!(await mismoValor(texto(datos, 'clave'), GAMETRACK_DEMO_PASSWORD))) {
       return fail(403, { ok: false, mensaje: 'Clave de demostración incorrecta.' });
     }
 
-    cookies.set(COOKIE, tokenSesion(), {
+    cookies.set(COOKIE, await tokenSesion(), {
       path: '/juegos',
       httpOnly: true,
       sameSite: 'strict',
@@ -130,7 +148,7 @@ export const actions = {
   },
 
   agregar: async ({ request, cookies }) => {
-    if (!autorizado(cookies)) return fail(403, { ok: false, mensaje: 'Acceso no autorizado.' });
+    if (!(await autorizado(cookies))) return fail(403, { ok: false, mensaje: 'Acceso no autorizado.' });
     const validacion = validarJuego(await request.formData());
     if ('error' in validacion) return fail(400, { ok: false, mensaje: validacion.error });
     const juego = validacion.juego!;
@@ -149,7 +167,7 @@ export const actions = {
   },
 
   editar: async ({ request, cookies }) => {
-    if (!autorizado(cookies)) return fail(403, { ok: false, mensaje: 'Acceso no autorizado.' });
+    if (!(await autorizado(cookies))) return fail(403, { ok: false, mensaje: 'Acceso no autorizado.' });
     const datos = await request.formData();
     const id = idValido(datos);
     const validacion = validarJuego(datos);
@@ -173,7 +191,7 @@ export const actions = {
   },
 
   eliminar: async ({ request, cookies }) => {
-    if (!autorizado(cookies)) return fail(403, { ok: false, mensaje: 'Acceso no autorizado.' });
+    if (!(await autorizado(cookies))) return fail(403, { ok: false, mensaje: 'Acceso no autorizado.' });
     const id = idValido(await request.formData());
     if (id === null) return fail(400, { ok: false, mensaje: 'Identificador inválido.' });
     try {
