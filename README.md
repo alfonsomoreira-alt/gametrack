@@ -52,3 +52,43 @@ npm.cmd run build
 
 - Sprint 3: usuarios, sesiones, autorización por usuario y RLS.
 - Sprint 4: despliegue con credenciales y autenticación configuradas correctamente.
+
+## Modelagem dos dados (Supabase PostgreSQL)
+
+O projeto possui duas tabelas no schema `public`, criadas no SQL Editor do Supabase.
+
+### `public.juegos` — entidade principal do CRUD
+
+| Coluna | Tipo | Restrições / finalidade |
+|---|---|---|
+| `id` | `BIGINT` | Chave primária, gerada automaticamente (`IDENTITY`). |
+| `usuario_id` | `UUID` | FK opcional para `auth.users(id)`, `ON DELETE CASCADE`. Nesta Sprint, é `NULL` nos dados de demonstração. |
+| `nombre` | `VARCHAR(100)` | Obrigatório, não permite apenas espaços. |
+| `plataforma` | `VARCHAR(40)` | `PC`, `PlayStation`, `Xbox`, `Nintendo Switch` ou `Otra`. |
+| `estado` | `VARCHAR(20)` | `Pendiente`, `Jugando`, `Concluido` ou `Abandonado`; padrão `Pendiente`. |
+| `progreso` | `INTEGER` | De 0 a 100; padrão 0. |
+| `calificacion` | `INTEGER` | Opcional, de 1 a 5. |
+| `notas` | `TEXT` | Opcional. |
+| `creado_en` | `TIMESTAMPTZ` | Data de criação, `NOW()`. |
+| `actualizado_en` | `TIMESTAMPTZ` | Atualizada automaticamente por trigger antes de cada `UPDATE`. |
+
+Há um índice em `juegos(usuario_id)`. O CRUD do Sprint 2 utiliza apenas registros de demonstração cujo `usuario_id IS NULL`.
+
+### `public.perfiles` — perfis para a Sprint 3
+
+| Coluna | Tipo | Restrições / finalidade |
+|---|---|---|
+| `id` | `UUID` | Chave primária e FK para `auth.users(id)`, `ON DELETE CASCADE`. |
+| `nombre` | `VARCHAR(80)` | Nome obrigatório; valor padrão vazio. |
+| `creado_en` | `TIMESTAMPTZ` | Data de criação, `NOW()`. |
+
+**Relacionamentos:** `auth.users` 1:N `public.juegos`; `auth.users` 1:1 `public.perfiles`. As tabelas têm Row Level Security (RLS) ativada, com políticas por usuário autenticado para a futura Sprint 3.
+
+### Integração cliente / servidor
+
+- `src/routes/juegos/+page.server.ts`: `load` executa `SELECT` para listar jogos; Form Actions nomeadas `?/agregar`, `?/editar` e `?/eliminar` executam `INSERT`, `UPDATE` e `DELETE` parametrizados no servidor.
+- `src/lib/server/db.ts`: configura a conexão PostgreSQL através da variável privada `DATABASE_URL`.
+- `src/routes/juegos/+page.svelte`: renderiza os dados e envia os formulários `POST`; não acessa o banco diretamente.
+- `src/env.ts` declara as variáveis privadas exigidas pelo projeto.
+
+**Escopo acadêmico e segurança:** o CRUD atual é uma demonstração exclusiva de desenvolvimento local, protegida com chave temporária, sem autenticação multiusuário. A conta PostgreSQL de conexão possui privilégios elevados, portanto **esta versão não deve ser disponibilizada publicamente**. Na Sprint 3, a autenticação real e as permissões por usuário substituirão o acesso de demonstração. A aplicação não publica credenciais e não versiona `.env`.
